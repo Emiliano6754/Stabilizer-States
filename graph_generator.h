@@ -14,14 +14,20 @@ void initialize_engine();
 // Consumes the given seeds to produce a more spread sequence of 32 bit seeds, which are then fed into the engine. Given a set of seeds, the resulting generated numbers are deterministic. Also sets engine_initialized to true
 void set_engine_seed(std::vector<unsigned int> &seeds);
 
-// Generates a random connected graph of n_nodes nodes with n_edges edges, and returns it in edge_list. Edges are returned as std::pairs, where in each pair the lowest numbered node comes first. Requires the random engine to be initiliazed first
-void generate_connected_graph(const unsigned int &n_nodes, const unsigned int &n_edges, Edge_list &edge_list);
+// The random graphs are generated with genrang and labelg from nauty, so they require running "./configure" and "make genrang labelg" in lib/nauty. Their labels are the canonical ones from labelg, so that isomorphic graphs are always returned with the same edges
 
-// Generates a random connected graph of n_nodes nodes with a random number of edges, and returns it in edge_list. Edges are returned as std::pairs, where in each pair the lowest numbered node comes first. Requires the random engine to be initiliazed first, but its output for a given seed is deterministic
-void generate_random_edge_connected_graph(const unsigned int &n_nodes, Edge_list &edge_list);
+// Distribution of the random graphs
+enum class graph_distribution {
+    uniform_edges, // The number of edges is uniformly distributed among all possible values, and all labelled graphs with that number of edges are equally likely
+    uniform_graphs // All labelled graphs are equally likely. For large n_nodes, almost all graphs have around half of the possible edges
+};
 
-// Generates a set of n_graphs graphs with n_nodes nodes with a random number of edges in graphs, so that no graph is repeated. The edge list has pairs ordered so that the lowest numbered node comes first. Requires the random engine to be initialized first
-void generate_random_edge_connected_graph_set(const unsigned int &n_nodes, const unsigned int &n_graphs, std::vector<Edge_list> &graphs);
+// Generates a random graph of n_nodes nodes with n_edges edges, and returns it in edge_list. All labelled graphs (connected ones, if connected is true) with n_edges edges are equally likely. Edges are returned as std::pairs, where in each pair the lowest numbered node comes first. Requires the random engine to be initialized first. Returns false if the graph could not be generated
+bool generate_random_graph(unsigned int const &n_nodes, unsigned int const &n_edges, bool const &connected, Edge_list &edge_list);
+
+// Generates a set of n_graphs random graphs with n_nodes nodes in graphs, without repeated (isomorphic) graphs and in random order. The edges have the lowest numbered node first. Requires the random engine to be initialized first, and its output is deterministic for given seeds.
+// Returns false if the set could not be completed, keeping the graphs that were found. This happens if n_graphs is close to the total number of graphs, where it is better to use generate_all_graphs. If n_graphs is a large fraction of the total, the set can't follow the distribution, since there are not enough different graphs with few or many edges
+bool generate_random_graph_set(unsigned int const &n_nodes, unsigned int const &n_graphs, bool const &connected, std::vector<Edge_list> &graphs, graph_distribution const &distribution = graph_distribution::uniform_edges);
 
 // Parses a graph from a line in graph6 format, which is the output format of nauty (described in lib/nauty/formats.txt). The edges have the lowest numbered node first, start at 0 and are in lexicographic order. Returns false if the line is not a valid graph6 graph with at most 62 nodes
 bool parse_graph6(std::string const &line, unsigned int &n_nodes, Edge_list &edge_list);

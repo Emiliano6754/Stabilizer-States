@@ -1,16 +1,15 @@
 #include "graph_generator.h"
 #include<iostream>
 #include<random>
-#include<list>
 #include<algorithm>
+#include<bit>
+#include<cstdint>
+#include<functional>
+#include<map>
+#include<set>
 #include<filesystem>
 #include<fstream>
 #include<discrete_math.h>
-// Boost 1.88.0
-#include<boost/graph/adjacency_list.hpp>
-#include<boost/graph/isomorphism.hpp>
-
-typedef boost::adjacency_list<boost::vecS, boost::vecS, boost::undirectedS> Graph;
 
 static std::mt19937 random_engine;
 static bool engine_initialized = false;
@@ -29,89 +28,6 @@ void set_engine_seed(std::vector<unsigned int> &seeds) {
     engine_initialized = true;
 }
 
-// Generates a random connected graph of n_nodes nodes with n_edges edges, and returns it in edge_list. Edges are returned as std::pairs, where in each pair the lowest numbered node comes first. Requires the random engine to be initiliazed first
-void generate_connected_graph(const unsigned int &n_nodes, const unsigned int &n_edges, Edge_list &edge_list) {
-    if (n_edges < n_nodes - 1 || n_edges > (n_nodes * (n_nodes - 1)) / 2) {
-        std::cout << n_edges << " are not enough or excessive edges for a connected graph with " << n_nodes << " nodes" << std::endl;
-        return;
-    }
-    if (!engine_initialized) {
-        std::cout << "Engine not initialized" << std::endl;
-        return;
-    }
-    static std::uniform_int_distribution<unsigned int> random_dist(0, n_nodes-1);
-    unsigned int current_node, neighbor_node;
-    edge_list.clear();
-    edge_list.reserve(n_edges);
-    std::list<unsigned int> new_nodes, visited_nodes;
-    std::list<unsigned int>::iterator node_pos;
-    for (unsigned int n = 0; n < n_nodes; n++) {
-        new_nodes.push_back(n);
-    }
-    // Move the starting node to the visited nodes
-    current_node = random_dist(random_engine);
-    node_pos = new_nodes.begin();
-    std::advance(node_pos, current_node);
-    visited_nodes.splice(visited_nodes.end(), new_nodes, node_pos);
-    
-    while (new_nodes.size()) {
-        // Select one of the nodes randomly as the future position
-        neighbor_node = random_dist(random_engine);
-        
-        node_pos = std::find(new_nodes.begin(), new_nodes.end(), neighbor_node);
-        // If the node has not been visited (i.e. it's still new), add an edge connecting it to the last node and mark it as visited
-        if (node_pos != new_nodes.end()) {
-            // Adds the edge ordered with the lowest numbered node first
-            edge_list.push_back({std::min(current_node, neighbor_node), std::max(current_node, neighbor_node)});
-            visited_nodes.splice(visited_nodes.end(), new_nodes, node_pos);
-        }
-        // Move to this node
-        current_node = neighbor_node;
-    }
-    
-    std::pair<unsigned int, unsigned int> edge;
-    // Add random edges until reaching the desired number of edges
-    while (edge_list.size() < n_edges) {
-        current_node = random_dist(random_engine);
-        neighbor_node = random_dist(random_engine);
-        edge = {std::min(current_node, neighbor_node), std::max(current_node, neighbor_node)};
-        // If the edge is not already present, add it
-        if (std::find(edge_list.begin(), edge_list.end(), edge) == edge_list.end()) {
-            edge_list.push_back(edge);
-        }
-    }
-}
-
-// Generates a random connected graph of n_nodes nodes with a random number of edges, and returns it in edge_list. Edges are returned as std::pairs, where in each pair the lowest numbered node comes first. Requires the random engine to be initiliazed first, but its output for a given seed is deterministic
-void generate_random_edge_connected_graph(const unsigned int &n_nodes, Edge_list &edge_list) {
-    std::uniform_int_distribution<unsigned int> random_dist(n_nodes - 1, (n_nodes * (n_nodes - 1)) / 2);
-    generate_connected_graph(n_nodes, random_dist(random_engine), edge_list);
-}
-
-// Generates a set of n_graphs graphs with n_nodes nodes with a random number of edges in graphs, so that no graph is repeated. The edge list has pairs ordered so that the lowest numbered node comes first. Requires the random engine to be initialized first
-void generate_random_edge_connected_graph_set(const unsigned int &n_nodes, const unsigned int &n_graphs, std::vector<Edge_list> &graphs) {
-    if (!engine_initialized) {
-        std::cout << "Engine not initialized" << std::endl;
-        return;
-    }
-    std::uniform_int_distribution<unsigned int> random_dist(n_nodes - 1, (n_nodes * (n_nodes - 1)) / 2);
-    graphs.resize(n_graphs);
-    unsigned int count = 0;
-    while (count < n_graphs) {
-        generate_connected_graph(n_nodes, random_dist(random_engine), graphs[count]);
-        Graph new_graph(graphs[count].begin(), graphs[count].end(), n_nodes);
-        // If the new graph is isomorphic to an existing graph, generate a new graph
-        for (int j = 0; j < count; j++) {
-            Graph old_graph(graphs[j].begin(), graphs[j].end(), n_nodes);
-            if (boost::isomorphism(new_graph, old_graph)) {
-                continue;
-            }
-        }
-        // If the graph is not isomorphic to any existing graph, keep it
-        count++;
-    }
-}
-
 // Number of non-isomorphic graphs with 0, 1, ..., 12 nodes (https://oeis.org/A000088)
 static constexpr unsigned long long GENERAL_GRAPH_COUNTS[] = {1, 1, 2, 4, 11, 34, 156, 1044, 12346, 274668, 12005168, 1018997864, 165091172592};
 // Number of non-isomorphic connected graphs with 0, 1, ..., 12 nodes (https://oeis.org/A001349)
@@ -123,6 +39,19 @@ static double estimate_list_size(unsigned int const &n_nodes, bool const &connec
     const double n_graphs = connected ? CONNECTED_GRAPH_COUNTS[n_nodes] : GENERAL_GRAPH_COUNTS[n_nodes];
     // Most graphs have around half of the edges, with at least 5 characters each, besides the graph number
     return n_graphs * (5.0 * n_nodes * (n_nodes - 1) / 4 + std::to_string(static_cast<unsigned long long>(n_graphs)).size() + 2);
+}
+
+// Returns the path of a program from nauty, relative to StabilizerStates as the data folder. Returns an empty string if it is not compiled
+static std::string find_nauty_program(std::string const &name) {
+    std::filesystem::path program_path = std::filesystem::path("..") / "lib" / "nauty" / name;
+    #ifdef _WIN32
+        program_path += ".exe";
+    #endif
+    if (!std::filesystem::exists(program_path)) {
+        std::cout << "Could not find " << program_path << ". Run ./configure and make " << name << " in lib/nauty to compile it" << std::endl;
+        return "";
+    }
+    return program_path.string();
 }
 
 // Returns the path of the list of all graphs with n_nodes nodes, where for_all_graphs looks for it
@@ -201,13 +130,8 @@ bool generate_all_graphs(unsigned int const &n_nodes, bool const &connected, boo
         return true;
     }
 
-    // Relative to StabilizerStates, as the data folder
-    std::filesystem::path geng_path = std::filesystem::path("..") / "lib" / "nauty" / "geng";
-    #ifdef _WIN32
-        geng_path += ".exe";
-    #endif
-    if (!std::filesystem::exists(geng_path)) {
-        std::cout << "Could not find " << geng_path << ". Run ./configure and make geng in lib/nauty to compile it" << std::endl;
+    const std::string geng_path = find_nauty_program("geng");
+    if (geng_path.empty()) {
         return false;
     }
 
@@ -226,7 +150,7 @@ bool generate_all_graphs(unsigned int const &n_nodes, bool const &connected, boo
         std::cout << "Could not write to " << temporary_path << std::endl;
         return false;
     }
-    const std::string command = geng_path.string() + (connected ? " -c" : "") + " -q " + std::to_string(n_nodes);
+    const std::string command = geng_path + (connected ? " -c" : "") + " -q " + std::to_string(n_nodes);
     std::FILE* geng_output = popen(command.c_str(), "r");
     if (geng_output == nullptr) {
         std::cout << "Could not run " << command << std::endl;
@@ -267,4 +191,149 @@ void generate_graph_list() {
         }
     }
     generate_all_graphs(n_nodes, connected, overwrite);
+}
+
+// Returns true if the graph is connected. Requires n_nodes <= 32
+static bool is_connected(unsigned int const &n_nodes, Edge_list const &edge_list) {
+    std::vector<std::uint32_t> neighbors(n_nodes, 0);
+    for (auto const &[a, b] : edge_list) {
+        neighbors[a] |= 1u << b;
+        neighbors[b] |= 1u << a;
+    }
+    std::uint32_t visited = 1, pending = 1;
+    while (pending) {
+        const unsigned int node = std::countr_zero(pending);
+        pending &= pending - 1;
+        const std::uint32_t new_nodes = neighbors[node] & ~visited;
+        visited |= new_nodes;
+        pending |= new_nodes;
+    }
+    return static_cast<unsigned int>(std::popcount(visited)) == n_nodes;
+}
+
+// Samples n_graphs independent random graphs with genrang, restricted to connected graphs if connected is true, and calls operate_graph(edge_list) for each of them after canonically labelling them. type is the genrang option that determines the distribution, either -e* for a fixed number of edges or -P* for a fixed edge probability. Returns false if the graphs could not be generated
+static bool sample_graphs(unsigned int const &n_nodes, unsigned int const &n_graphs, bool const &connected, std::string const &type, std::function<void(Edge_list const&)> const &operate_graph) {
+    // Largest number of graphs sampled at once, and total number of graphs to sample before giving up if none of them is connected
+    constexpr unsigned long long MAX_BATCH = 1000000, MAX_FAILED_SAMPLES = 100000000;
+    static const std::string genrang_path = find_nauty_program("genrang"), labelg_path = find_nauty_program("labelg");
+    if (genrang_path.empty() || labelg_path.empty()) {
+        return false;
+    }
+    unsigned long long accepted = 0, sampled = 0;
+    char buffer[512];
+    Edge_list edge_list;
+    unsigned int parsed_nodes = 0;
+    while (accepted < n_graphs) {
+        // genrang can't be restricted to connected graphs, so sample more graphs according to the fraction of connected graphs found so far and discard the rest
+        const unsigned long long missing = n_graphs - accepted;
+        unsigned long long batch = missing;
+        if (sampled > 0) {
+            batch = (accepted > 0) ? missing * sampled / accepted + 1 : 10 * sampled;
+        }
+        batch = std::min(std::max(batch, missing), MAX_BATCH);
+
+        // genrang accepts seeds up to 2^31 - 1
+        const std::string command = genrang_path + " -q -g " + type + " -S" + std::to_string(random_engine() >> 1) + " " + std::to_string(n_nodes) + " " + std::to_string(batch) + " | " + labelg_path + " -q";
+        std::FILE* output = popen(command.c_str(), "r");
+        if (output == nullptr) {
+            std::cout << "Could not run " << command << std::endl;
+            return false;
+        }
+        unsigned long long read_graphs = 0;
+        bool valid = true;
+        // Read all the output even if there are enough graphs, so that the programs finish normally
+        while (std::fgets(buffer, sizeof(buffer), output)) {
+            valid = valid && parse_graph6(buffer, parsed_nodes, edge_list) && parsed_nodes == n_nodes;
+            read_graphs++;
+            if (valid && accepted < n_graphs && (!connected || is_connected(n_nodes, edge_list))) {
+                accepted++;
+                operate_graph(edge_list);
+            }
+        }
+        if (pclose(output) != 0 || !valid || read_graphs != batch) {
+            std::cout << "Could not generate random graphs with " << command << std::endl;
+            return false;
+        }
+        sampled += batch;
+        if (accepted == 0 && sampled >= MAX_FAILED_SAMPLES) {
+            std::cout << "Could not find connected graphs with " << n_nodes << " nodes after " << sampled << " samples" << std::endl;
+            return false;
+        }
+    }
+    return true;
+}
+
+// Checks the parameters that are common to all random graphs
+static bool check_random_parameters(unsigned int const &n_nodes) {
+    if (!engine_initialized) {
+        std::cout << "Engine not initialized" << std::endl;
+        return false;
+    }
+    if (n_nodes < 2 || n_nodes > 32) {
+        std::cout << "The number of nodes must be between 2 and 32" << std::endl;
+        return false;
+    }
+    return true;
+}
+
+// Generates a random graph of n_nodes nodes with n_edges edges, and returns it in edge_list. All labelled graphs (connected ones, if connected is true) with n_edges edges are equally likely. Edges are returned as std::pairs, where in each pair the lowest numbered node comes first. Requires the random engine to be initialized first. Returns false if the graph could not be generated
+bool generate_random_graph(unsigned int const &n_nodes, unsigned int const &n_edges, bool const &connected, Edge_list &edge_list) {
+    edge_list.clear();
+    if (!check_random_parameters(n_nodes)) {
+        return false;
+    }
+    if ((connected && n_edges < n_nodes - 1) || n_edges > n_nodes * (n_nodes - 1) / 2) {
+        std::cout << n_edges << " are not enough or excessive edges for a " << (connected ? "connected " : "") << "graph with " << n_nodes << " nodes" << std::endl;
+        return false;
+    }
+    return sample_graphs(n_nodes, 1, connected, "-e" + std::to_string(n_edges), [&](Edge_list const &sample) { edge_list = sample; });
+}
+
+// Generates a set of n_graphs random graphs with n_nodes nodes in graphs, without repeated (isomorphic) graphs and in random order. The edges have the lowest numbered node first. Requires the random engine to be initialized first, and its output is deterministic for given seeds.
+// Returns false if the set could not be completed, keeping the graphs that were found. This happens if n_graphs is close to the total number of graphs, where it is better to use generate_all_graphs. If n_graphs is a large fraction of the total, the set can't follow the distribution, since there are not enough different graphs with few or many edges
+bool generate_random_graph_set(unsigned int const &n_nodes, unsigned int const &n_graphs, bool const &connected, std::vector<Edge_list> &graphs, graph_distribution const &distribution) {
+    constexpr unsigned int MAX_FAILED_ROUNDS = 100;
+    graphs.clear();
+    if (!check_random_parameters(n_nodes)) {
+        return false;
+    }
+    if (n_nodes <= MAX_LIST_NODES && n_graphs > (connected ? CONNECTED_GRAPH_COUNTS[n_nodes] : GENERAL_GRAPH_COUNTS[n_nodes])) {
+        std::cout << "There are less than " << n_graphs << (connected ? " connected" : "") << " graphs with " << n_nodes << " nodes" << std::endl;
+        return false;
+    }
+    std::uniform_int_distribution<unsigned int> edges_dist(connected ? n_nodes - 1 : 0, n_nodes * (n_nodes - 1) / 2);
+
+    // The graphs are canonically labelled, so two graphs are isomorphic only if their edges are the same
+    std::set<Edge_list> found_graphs;
+    auto add_graph = [&](Edge_list const &edge_list) {
+        if (found_graphs.insert(edge_list).second) {
+            graphs.push_back(edge_list);
+        }
+    };
+    unsigned int failed_rounds = 0;
+    bool completed = true;
+    // Each round samples as many graphs as there are missing, so that repeated graphs are replaced by new samples of the whole distribution
+    while (graphs.size() < n_graphs && completed) {
+        const std::size_t previous_size = graphs.size();
+        const unsigned int missing = n_graphs - previous_size;
+        if (distribution == graph_distribution::uniform_edges) {
+            std::map<unsigned int, unsigned int> edge_counts; // Number of graphs to sample for each number of edges
+            for (unsigned int j = 0; j < missing; j++) {
+                edge_counts[edges_dist(random_engine)]++;
+            }
+            for (auto const &[n_edges, count] : edge_counts) {
+                completed = completed && sample_graphs(n_nodes, count, connected, "-e" + std::to_string(n_edges), add_graph);
+            }
+        } else {
+            completed = sample_graphs(n_nodes, missing, connected, "-P1/2", add_graph);
+        }
+        failed_rounds = (graphs.size() == previous_size) ? failed_rounds + 1 : 0;
+        if (failed_rounds == MAX_FAILED_ROUNDS) {
+            std::cout << "Could only find " << graphs.size() << " of " << n_graphs << " different graphs with " << n_nodes << " nodes. Use generate_all_graphs to get all of them" << std::endl;
+            completed = false;
+        }
+    }
+    // The graphs were sampled in order of their number of edges
+    std::shuffle(graphs.begin(), graphs.end(), random_engine);
+    return completed;
 }

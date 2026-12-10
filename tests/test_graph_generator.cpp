@@ -1,10 +1,15 @@
-// Checks the translation from the graph6 format of nauty to the edge list format of data/graphs/.
+// Checks the translation from the graph6 format of nauty to the edge list format of data/graphs/, and the random graphs. The latter require genrang and labelg to be compiled in lib/nauty.
 // From StabilizerStates/, after running build.sh in DiscreteSpace (-march=native must match the library):
 //   g++ -I ../lib/eigen -I../DiscreteSpace/include -I. -O2 -march=native -fopenmp -std=c++23 tests/test_graph_generator.cpp graph.cpp graph_generator.cpp ../DiscreteSpace/build/libdiscrete_space.a -o test_graph_generator.exe && ./test_graph_generator.exe
+#include<algorithm>
+#include<cmath>
 #include<cstdio>
+#include<numeric>
 #include<random>
+#include<set>
 #include<sstream>
 #include<string>
+#include<vector>
 #include "graph.h"
 #include "graph_generator.h"
 
@@ -27,6 +32,86 @@ static std::string to_graph6(const unsigned int &n, const simple_graph &graph) {
     for (std::size_t j = 0; j < bits.size(); j += 6)
         res += static_cast<char>(std::stoi(bits.substr(j, 6), nullptr, 2) + 63);
     return res;
+}
+
+// Smallest adjacency matrix over all permutations of the nodes, as an isomorphism test independent of nauty
+static unsigned long long brute_force_canonical(const unsigned int &n, const Edge_list &edges) {
+    std::vector<unsigned int> order(n);
+    std::iota(order.begin(), order.end(), 0);
+    unsigned long long smallest = ~0ull;
+    do {
+        unsigned long long bits = 0;
+        for (const auto &[a, b] : edges) {
+            const unsigned int low = std::min(order[a], order[b]), high = std::max(order[a], order[b]);
+            bits |= 1ull << (high * (high - 1) / 2 + low);
+        }
+        smallest = std::min(smallest, bits);
+    } while (std::next_permutation(order.begin(), order.end()));
+    return smallest;
+}
+
+static bool is_simple(const unsigned int &n, const Edge_list &edges) {
+    return std::set(edges.begin(), edges.end()).size() == edges.size() && std::all_of(edges.begin(), edges.end(), [&](const auto &edge) { return edge.first < edge.second && edge.second < n; });
+}
+
+static bool is_connected(const unsigned int &n, const Edge_list &edges) {
+    std::vector<unsigned int> component(n);
+    std::iota(component.begin(), component.end(), 0);
+    for (unsigned int repetition = 0; repetition < n; repetition++)
+        for (const auto &[a, b] : edges) component[a] = component[b] = std::min(component[a], component[b]);
+    return std::all_of(component.begin(), component.end(), [](const unsigned int &c) { return c == 0; });
+}
+
+static void check_random_graphs() {
+    Edge_list edges;
+    std::vector<Edge_list> graphs, repeated;
+    check("engine not initialized", !generate_random_graph(5, 4, true, edges));
+    std::vector<unsigned int> seeds = {1, 2, 3};
+    set_engine_seed(seeds);
+
+    // Changes of the number of nodes in both directions, including trees and complete graphs
+    for (unsigned int n : {8u, 6u, 20u, 2u, 32u, 5u})
+        for (unsigned int n_edges : {n - 1, (n * (n - 1) / 2 + n - 1) / 2, n * (n - 1) / 2}) {
+            if (n == 32 && n_edges == n - 1) continue; // Slow
+            check("fixed edges", generate_random_graph(n, n_edges, true, edges) && edges.size() == n_edges && is_simple(n, edges) && is_connected(n, edges));
+        }
+    check("not enough edges", !generate_random_graph(6, 4, true, edges));
+    check("too many edges", !generate_random_graph(6, 16, false, edges));
+    check("general graph without edges", generate_random_graph(6, 0, false, edges) && edges.empty());
+
+    for (bool connected : {true, false})
+        for (graph_distribution distribution : {graph_distribution::uniform_edges, graph_distribution::uniform_graphs}) {
+            check("set", generate_random_graph_set(7, 200, connected, graphs, distribution) && graphs.size() == 200);
+            std::set<unsigned long long> different;
+            for (const Edge_list &graph : graphs) {
+                check("set graph", is_simple(7, graph) && (!connected || is_connected(7, graph)));
+                different.insert(brute_force_canonical(7, graph));
+            }
+            check("set without isomorphic graphs", different.size() == 200);
+        }
+
+    // All the graphs, and more than that
+    check("all connected graphs with 5 nodes", generate_random_graph_set(5, 21, true, graphs) && graphs.size() == 21);
+    check("more graphs than possible", !generate_random_graph_set(5, 22, true, graphs));
+
+    // Average number of edges and spread for large graphs. The limits are more than 5 standard deviations away
+    auto edge_stats = [&](const graph_distribution &distribution) {
+        check("large set", generate_random_graph_set(20, 2000, true, graphs, distribution));
+        double mean = 0, variance = 0;
+        for (const Edge_list &graph : graphs) mean += graph.size() / 2000.0;
+        for (const Edge_list &graph : graphs) variance += (graph.size() - mean) * (graph.size() - mean) / 2000.0;
+        return std::pair(mean, std::sqrt(variance));
+    };
+    const auto [mean_edges, spread_edges] = edge_stats(graph_distribution::uniform_edges); // Uniform from 19 to 190
+    check("uniform number of edges", std::abs(mean_edges - 104.5) < 6 && std::abs(spread_edges - 49.65) < 3);
+    const auto [mean_graphs, spread_graphs] = edge_stats(graph_distribution::uniform_graphs); // Binomial with 190 edges
+    check("uniform graphs", std::abs(mean_graphs - 95) < 1 && std::abs(spread_graphs - 6.89) < 0.6);
+
+    set_engine_seed(seeds);
+    generate_random_graph_set(12, 100, true, graphs);
+    set_engine_seed(seeds);
+    generate_random_graph_set(12, 100, true, repeated);
+    check("same graphs for the same seeds", graphs == repeated);
 }
 
 int main() {
@@ -64,6 +149,8 @@ int main() {
     std::rewind(file);
     check("stream with another number of nodes", translate_graph6(file, 4, output) == -1);
     std::fclose(file);
+
+    check_random_graphs();
 
     if (failures) std::printf("%d checks FAILED\n", failures);
     else std::printf("All checks passed\n");
