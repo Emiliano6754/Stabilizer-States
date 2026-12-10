@@ -81,11 +81,8 @@ void get_state_distances_Kravchuk(const unsigned int &n_qubits, const unsigned i
     save_symQfunc(sym_Qfunc, prefix+"_symQ_q"+std::to_string(n_qubits)+".txt");
     save_symQfunc(Gfunc, prefix+"_Gfunc_q"+std::to_string(n_qubits)+".txt");
     save_symQfunc(Kravchuk_exp, prefix+"_Kravchuk_q"+std::to_string(n_qubits)+".txt");
-    Eigen::Tensor<double, 0> result;
-    result = (Gfunc * sym_Qfunc).sqrt().sum();
-    distance_G = result(0);
-    result = (Rmnk * sym_Qfunc).sqrt().sum();
-    distance_R = result(0);
+    distance_G = hellinger_distance2(sym_Qfunc, Gfunc);
+    distance_R = hellinger_distance2(sym_Qfunc, Rmnk);
 }
 
 void get_state_distances_Kravchuk(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state, const std::string &prefix, double &distance_G, double &distance_R) {
@@ -98,11 +95,8 @@ void get_state_distances_Kravchuk(const unsigned int &n_qubits, const unsigned i
     save_symQfunc(sym_Qfunc, prefix+"_symQ_q"+std::to_string(n_qubits)+".txt");
     save_symQfunc(Gfunc, prefix+"_Gfunc_q"+std::to_string(n_qubits)+".txt");
     save_symQfunc(Kravchuk_exp, prefix+"_Kravchuk_q"+std::to_string(n_qubits)+".txt");
-    Eigen::Tensor<double, 0> result;
-    result = (Gfunc * sym_Qfunc).sqrt().sum();
-    distance_G = result(0);
-    result = (Rmnk * sym_Qfunc).sqrt().sum();
-    distance_R = result(0);
+    distance_G = hellinger_distance2(sym_Qfunc, Gfunc);
+    distance_R = hellinger_distance2(sym_Qfunc, Rmnk);
 }
 
 void expand_coherent_state(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const double &theta, const double &phi, const std::string &prefix, double &G_distance, double &R_distance) {
@@ -126,16 +120,12 @@ void direct_distance_interesting_states() {
     auto start = std::chrono::high_resolution_clock::now();
     if (max_G_distances_file.is_open() && max_R_distances_file.is_open()) {
         const Eigen::Tensor<double, 3> Rmnk = get_Rmnk(n_qubits);
-        double norm_const = qubitstate_size * std::sqrt(qubitstate_size);
         Eigen::VectorXcd complex_state = su2_coherent_state(n_qubits, qubitstate_size, M_PI/2, 0);
         Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, complex_state);
         Eigen::Tensor<double, 3> sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
         Eigen::Tensor<double, 3> Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
-        Eigen::Tensor<double, 0> res;
-        res = (Gfunc * sym_Qfunc).sqrt().sum();
-        G_distance = 1 - (res(0) / static_cast<double>(qubitstate_size));
-        res = (Rmnk * sym_Qfunc).sqrt().sum();
-        R_distance = 1 - (res(0) / norm_const);
+        G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
+        R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
         max_G_distances_file << G_distance << "\n";
         max_R_distances_file << R_distance << "\n";
         
@@ -143,10 +133,8 @@ void direct_distance_interesting_states() {
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
         sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
-        res = (Gfunc * sym_Qfunc).sqrt().sum();
-        G_distance = 1 - (res(0) / static_cast<double>(qubitstate_size));
-        res = (Rmnk * sym_Qfunc).sqrt().sum();
-        R_distance = 1 - (res(0) / norm_const);
+        G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
+        R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
         max_G_distances_file << G_distance << "\n";
         max_R_distances_file << R_distance << "\n";
         
@@ -154,10 +142,8 @@ void direct_distance_interesting_states() {
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
         sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
-        res = (Gfunc * sym_Qfunc).sqrt().sum();
-        G_distance = 1 - (res(0) / static_cast<double>(qubitstate_size));
-        res = (Rmnk * sym_Qfunc).sqrt().sum();
-        R_distance = 1 - (res(0) / norm_const);
+        G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
+        R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
         max_G_distances_file << G_distance << "\n";
         max_R_distances_file << R_distance << "\n";
         
@@ -165,10 +151,8 @@ void direct_distance_interesting_states() {
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
         sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
-        res = (Gfunc * sym_Qfunc).sqrt().sum();
-        G_distance = 1 - (res(0) / static_cast<double>(qubitstate_size));
-        res = (Rmnk * sym_Qfunc).sqrt().sum();
-        R_distance = 1 - (res(0) / norm_const);
+        G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
+        R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
         max_G_distances_file << G_distance << "\n";
         max_R_distances_file << R_distance << "\n";
         
@@ -176,10 +160,8 @@ void direct_distance_interesting_states() {
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
         sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
-        res = (Gfunc * sym_Qfunc).sqrt().sum();
-        G_distance = 1 - (res(0) / static_cast<double>(qubitstate_size));
-        res = (Rmnk * sym_Qfunc).sqrt().sum();
-        R_distance = 1 - (res(0) / norm_const);
+        G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
+        R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
         max_G_distances_file << G_distance << "\n";
         max_R_distances_file << R_distance << "\n";
 
@@ -246,8 +228,30 @@ void expand_interesting_states() {
 
 }
 
+void compute_distances_S2() {
+    unsigned int const n_qubits = ask_unsigned_int("Enter the number of qubits");
+    unsigned int const qubitstate_size = 1 << n_qubits;
+
+    // Eigen::VectorXcd state = su2_coherent_state(n_qubits, qubitstate_size, M_PI/2, 0);
+    // Eigen::VectorXd state = GHZ_state(n_qubits);
+    Eigen::VectorXcd state = singlet_state(n_qubits).cast<std::complex<double>>();
+    const Eigen::Tensor<double, 3> Rmnk = get_Rmnk(n_qubits);
+    Eigen::MatrixXd Qfunc;
+    Eigen::Tensor<double, 3> sym_Qfunc;
+    Eigen::Tensor<double, 3> Gfunc;
+    double S2, G_distance, R_distance;
+
+    Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
+    sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
+    Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
+    G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
+    R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
+    std::cout << G_distance << std::endl;
+    std::cout << R_distance << std::endl;
+}
+
 int main() {
-    expand_interesting_states();
+    compute_distances_S2();
     
     return 0;
 }
