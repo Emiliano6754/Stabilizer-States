@@ -73,17 +73,18 @@ private:
     GF2N_matrix adj;
 };
 
-// Loops over all graphs with n_vertices nodes, parsing them as a simple_graph and executes a particular function acting on it and the graph number. If connected is true, it restricts to connected graphs. Could be significantly improved at the cost of some memory if all adjacency matrices are parsed first, then operate_graph executed over those, in order
-template<typename LoopFunc> 
-void for_all_graphs(const unsigned int &n_vertices, bool const &connected, LoopFunc operate_graph) {
-    const std::filesystem::path cwd = std::filesystem::current_path();
-    const std::string filepath = connected ? "connected/" : "general/";
-    std::ifstream input_file(cwd.string()+"/data/graphs/"+filepath+std::to_string(n_vertices)+".txt",std::ifstream::in);
+// Loops over all graphs with n_vertices nodes in the file graphs_path, parsing them as a simple_graph and executes a particular function acting on it and the graph number. Lines starting with # are comments
+template<typename LoopFunc>
+void for_all_graphs_in_file(std::filesystem::path const &graphs_path, const unsigned int &n_vertices, LoopFunc operate_graph) {
+    std::ifstream input_file(graphs_path,std::ifstream::in);
     std::string line;
     unsigned int graph_num = 1;
     simple_graph graph(n_vertices, false);
     if (input_file.is_open()) {
         while (std::getline(input_file, line)) {
+            if (line.starts_with('#')) {
+                continue;
+            }
             graph.parse_graph_from_line(line);
             operate_graph(graph, graph_num);
             graph_num++;
@@ -91,6 +92,14 @@ void for_all_graphs(const unsigned int &n_vertices, bool const &connected, LoopF
     } else {
         std::cout << "Could not parse graphs" << std::endl;
     }
+}
+
+// Loops over all graphs with n_vertices nodes, parsing them as a simple_graph and executes a particular function acting on it and the graph number. If connected is true, it restricts to connected graphs. Could be significantly improved at the cost of some memory if all adjacency matrices are parsed first, then operate_graph executed over those, in order
+template<typename LoopFunc> 
+void for_all_graphs(const unsigned int &n_vertices, bool const &connected, LoopFunc operate_graph) {
+    const std::filesystem::path cwd = std::filesystem::current_path();
+    const std::string filepath = connected ? "connected/" : "general/";
+    for_all_graphs_in_file(cwd.string()+"/data/graphs/"+filepath+std::to_string(n_vertices)+".txt", n_vertices, operate_graph);
 }
 
 // Calculates interesting properties of all graphs with a selected number of vertices and saves them in /data/graphs/

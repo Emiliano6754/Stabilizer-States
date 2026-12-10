@@ -4,6 +4,9 @@
 #include<algorithm>
 #include<cmath>
 #include<cstdio>
+#include<filesystem>
+#include<fstream>
+#include<iterator>
 #include<numeric>
 #include<random>
 #include<set>
@@ -114,6 +117,48 @@ static void check_random_graphs() {
     check("same graphs for the same seeds", graphs == repeated);
 }
 
+// Saves small sets in data/graphs/ and removes them afterwards
+static void check_saved_graphs() {
+    const unsigned int seed = 4294967295u; // Unlikely to be used for real sets
+    for (graph_distribution distribution : {graph_distribution::uniform_edges, graph_distribution::uniform_graphs}) {
+        const std::filesystem::path path = random_graph_set_path(6, 30, true, distribution, seed);
+        if (std::filesystem::exists(path)) {
+            check("the test file already exists", false);
+            continue;
+        }
+        auto read = [&]() {
+            std::ifstream file(path);
+            return std::string(std::istreambuf_iterator<char>(file), {});
+        };
+        check("save set", save_random_graph_set(6, 30, true, distribution, seed));
+        const std::string contents = read();
+        check("seed in the file", contents.starts_with("# distribution: ") && contents.find(", seed: 4294967295\n") != std::string::npos);
+
+        // The saved graphs must be the ones generated with that seed
+        std::vector<unsigned int> seeds = {seed};
+        std::vector<Edge_list> graphs;
+        set_engine_seed(seeds);
+        generate_random_graph_set(6, 30, true, graphs, distribution);
+        unsigned int count = 0;
+        for_all_graphs_in_file(path, 6, [&](simple_graph const &graph, unsigned int const &graph_num) {
+            simple_graph expected(6, false);
+            if (graph_num <= graphs.size()) expected.add_edge_list(graphs[graph_num - 1]);
+            bool equal = true;
+            for (unsigned int j = 0; j < 6; j++) equal &= graph.get_adj()[j] == expected.get_adj()[j];
+            check("saved graph", equal && graph_num == ++count);
+        });
+        check("number of saved graphs", count == 30);
+
+        // Reproducible regardless of the previous use of the engine
+        std::filesystem::remove(path);
+        generate_random_graph_set(7, 10, false, graphs);
+        save_random_graph_set(6, 30, true, distribution, seed);
+        check("reproduced file", read() == contents);
+        std::filesystem::remove(path);
+        if (std::filesystem::is_empty(path.parent_path())) std::filesystem::remove(path.parent_path());
+    }
+}
+
 int main() {
     unsigned int n = 0;
     Edge_list edges;
@@ -151,6 +196,7 @@ int main() {
     std::fclose(file);
 
     check_random_graphs();
+    check_saved_graphs();
 
     if (failures) std::printf("%d checks FAILED\n", failures);
     else std::printf("All checks passed\n");

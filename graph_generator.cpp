@@ -337,3 +337,64 @@ bool generate_random_graph_set(unsigned int const &n_nodes, unsigned int const &
     std::shuffle(graphs.begin(), graphs.end(), random_engine);
     return completed;
 }
+
+// Returns the name of the distribution, used for its folder and in the saved files
+static std::string distribution_name(graph_distribution const &distribution) {
+    return (distribution == graph_distribution::uniform_edges) ? "uniform_edges" : "uniform_graphs";
+}
+
+// Returns the path of the file for a set of random graphs saved with save_random_graph_set, data/graphs/distribution/type_q*n_nodes*_*n_graphs*_seed*seed*.txt, where distribution is uniform_edges or uniform_graphs and type is connected or general
+std::filesystem::path random_graph_set_path(unsigned int const &n_nodes, unsigned int const &n_graphs, bool const &connected, graph_distribution const &distribution, unsigned int const &seed) {
+    const std::string filename = std::string(connected ? "connected" : "general") + "_q" + std::to_string(n_nodes) + "_" + std::to_string(n_graphs) + "_seed" + std::to_string(seed) + ".txt";
+    return std::filesystem::current_path() / "data" / "graphs" / distribution_name(distribution) / filename;
+}
+
+// Generates a set of random graphs with generate_random_graph_set, after setting seed as the only seed of the random engine, and saves it in random_graph_set_path. The file has the format of the files in data/graphs/, after a comment with the parameters and the seed. It can be read with for_all_graphs_in_file.
+// The set only depends on the parameters, so it can be reproduced from the comment with the same versions of nauty, this code and the C++ standard library. If the file already exists, it is kept. Returns true if the file is available at the end. Sets that could not be completed are not saved
+bool save_random_graph_set(unsigned int const &n_nodes, unsigned int const &n_graphs, bool const &connected, graph_distribution const &distribution, unsigned int const &seed) {
+    const std::filesystem::path set_path = random_graph_set_path(n_nodes, n_graphs, connected, distribution, seed);
+    if (std::filesystem::exists(set_path)) {
+        std::cout << set_path << " already exists, keeping it" << std::endl;
+        return true;
+    }
+    std::vector<unsigned int> seeds = {seed};
+    set_engine_seed(seeds);
+    std::vector<Edge_list> graphs;
+    if (!generate_random_graph_set(n_nodes, n_graphs, connected, graphs, distribution)) {
+        std::cout << "The set was not saved" << std::endl;
+        return false;
+    }
+
+    // Write to a temporary file first, so that an interrupted run never leaves an incomplete set in its place
+    std::filesystem::create_directories(set_path.parent_path());
+    std::filesystem::path temporary_path = set_path;
+    temporary_path += ".tmp";
+    std::ofstream set_file(temporary_path, std::ofstream::binary|std::ofstream::trunc);
+    set_file << "# distribution: " << distribution_name(distribution) << ", type: " << (connected ? "connected" : "general") << ", nodes: " << n_nodes << ", graphs: " << n_graphs << ", seed: " << seed << "\n";
+    for (std::size_t j = 0; j < graphs.size(); j++) {
+        set_file << edge_list_to_line(j + 1, graphs[j]) << "\n";
+    }
+    set_file.close();
+    if (!set_file) {
+        std::cout << "Could not write to " << temporary_path << std::endl;
+        std::filesystem::remove(temporary_path);
+        return false;
+    }
+    std::filesystem::rename(temporary_path, set_path);
+    std::cout << "Saved " << graphs.size() << " graphs in " << set_path << std::endl;
+    return true;
+}
+
+// Prompts for the parameters of a set of random graphs, with the option of a random seed, and saves it with save_random_graph_set
+void generate_random_graph_list() {
+    unsigned int const n_nodes = ask_unsigned_int("Enter the number of vertices");
+    bool const connected = ask_bool("Restrict to connected graphs?");
+    unsigned int const n_graphs = ask_unsigned_int("Enter the number of graphs");
+    bool const uniform_graphs = ask_bool("Make all graphs equally likely, instead of a uniform number of edges?");
+    unsigned int seed = ask_unsigned_int("Enter the seed, or 0 to use a random one");
+    std::random_device rand_dev;
+    while (seed == 0) {
+        seed = rand_dev();
+    }
+    save_random_graph_set(n_nodes, n_graphs, connected, uniform_graphs ? graph_distribution::uniform_graphs : graph_distribution::uniform_edges, seed);
+}
