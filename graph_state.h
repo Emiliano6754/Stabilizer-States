@@ -27,6 +27,8 @@ public:
     kravchuk_exp const& get_kravchuk_symQ();
     // Returns a const reference to symQ. Computes symQ if not valid
     Eigen::Tensor<double, 3> const& get_symQ();
+    // Returns the graph state expanded in the operational basis
+    Eigen::VectorXcd get_operational_state() const;
     // Returns a const reference to Qfunc. Computes Qfunc if not valid
     Eigen::MatrixXd const& get_Qfunc();
     // Returns the maximum distances to the Gaussian envelope and to the random distribution, in that order, over all clifford operations

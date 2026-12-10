@@ -35,7 +35,7 @@ int exp_val_Sx_r(const unsigned int &n_qubits, const unsigned int &r, GF2N_matri
         }
         if (adj_sums == 0) {
             pairs = 0;
-            for (int m = 1; m <= n_qubits; m++) {
+            for (int m = 1; m < n_qubits; m++) { // Vertex 0 can be skipped: adj_sums == 0 means that it has an even number of neighbors in eta
                 for (int k = 1; k <= m; k++) {
                     pairs += get_bit(adj[m], k) * get_bit(eta, m) * get_bit(eta, k);
                 }
@@ -123,7 +123,7 @@ void save_coherent_state_symQ() {
         n_x = parse_double();
         n_y = parse_double();
         n_z = parse_double();
-        norm = n_x * n_x + n_y * n_y + n_z * n_z;
+        norm = std::sqrt(n_x * n_x + n_y * n_y + n_z * n_z);
         n_x /= norm;
         n_y /= norm;
         n_z /= norm;
@@ -141,7 +141,11 @@ void save_coherent_state_symQ() {
         s = parse_unsigned_int();
         t = parse_unsigned_int();
         u = parse_unsigned_int();
+        // <xi|D^dagger Z^gamma X^eta D|xi> has a factor of 3^(-(p+q+r)/4), besides the sign added up in gmnk
         characteristic = get_gmnk(n_qubits, s, t, u);
+        sym_space_loop(n_qubits, [&] (int const &r, int const &q, int const &p) {
+            characteristic(p, q, r) *= std::pow(SQRT3, -(p + q + r) / 2);
+        });
         symQ = characteristic_symQ(n_qubits, qubitstate_size, characteristic);
         filename = "coherent_" + std::to_string(s) + "_" + std::to_string(t) + "_" + std::to_string(u) + "_q" + std::to_string(n_qubits) + ".txt";
         save_symQfunc(symQ, filename);
@@ -216,7 +220,7 @@ void max_clifford_disconnected_graphs_distances() {
         for_all_graph_states(
             n_qubits, false, 
             [&](graph_state &state, const unsigned int &graph_num) {
-                max_lClifford_distances(n_qubits, qubitstate_size, state.get_Qfunc(), state.get_symQ(), max_G_distance, max_R_distance, max_G_parameters, max_R_parameters);
+                max_lClifford_distances(n_qubits, qubitstate_size, state.get_operational_state(), max_G_distance, max_R_distance, max_G_parameters, max_R_parameters);
                 max_G_distances_file << max_G_distance << "\n";
                 max_R_distances_file << max_R_distance << "\n";
                 max_cliff_G_file << std::get<0>(max_G_parameters) << ", " << std::get<1>(max_G_parameters) << ", " << std::get<2>(max_G_parameters) << "\n";

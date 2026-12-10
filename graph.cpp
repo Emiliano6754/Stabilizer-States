@@ -8,7 +8,7 @@
 // Build a new simple graph with n_vertices vertices, where connected determines if any two vertices are connected by default
 simple_graph::simple_graph(unsigned int const &n_vertices, bool const &connected) : n_vertices(n_vertices), adj(n_vertices, n_vertices, 0u) {
     if (connected) {
-        unsigned int mask = 1 << n_vertices - 1;
+        unsigned int mask = (1 << n_vertices) - 1;
         for (int j = 0; j < n_vertices; j++) {
             adj[j] ^= mask ^ (1 << j);
         }
@@ -58,7 +58,7 @@ simple_graph& simple_graph::add_cyclic_edges() {
 simple_graph &simple_graph::add_all_edges() {
     unsigned int mask = (1 << n_vertices) - 1;
     for (int j = 0; j < n_vertices; j++) {
-        adj[j] ^= mask;
+        adj[j] ^= mask ^ (1 << j); // Skip (j,j), as we only allow simple graphs
     }
     return *this;
 }
@@ -186,6 +186,10 @@ double simple_graph::rank_width() const {
 // Clears the graph, then parses line as a graph in edge_list format from http://combos.org/nauty
 simple_graph& simple_graph::parse_graph_from_line(std::string const &line) {
     clear_edges();
+    // The graph without edges is listed as "graph_num:"
+    if (line.find(',') == std::string::npos) {
+        return *this;
+    }
     std::string first, second;
     bool finished = false;
     unsigned int next_sc = 0;
@@ -230,7 +234,7 @@ simple_graph& simple_graph::parse_graph_from_edge_list(const unsigned int &graph
     return *this;
 }
 
-// Returns the graph characteristic function C_A of Adj
+// Returns the graph characteristic function C_A of Adj, where C_A(p, q, r) is the sum of stabilizer_sign over all stabilizers with Z weight p, X weight q and r = h(gamma + eta)
 Eigen::Tensor<int, 3> simple_graph::characteristic() const {
     Eigen::Tensor<int, 3> C_A(n_vertices+1, n_vertices+1, n_vertices+1);
     C_A.setZero();
@@ -238,12 +242,12 @@ Eigen::Tensor<int, 3> simple_graph::characteristic() const {
     unsigned int mult = 0;
     for (unsigned int eta = 0; eta < powerset_size; eta++) {
         mult = adj.lmult(eta);
-        C_A(std::popcount(eta), std::popcount(mult), std::popcount(mult^eta)) += 1;
+        C_A(std::popcount(mult), std::popcount(eta), std::popcount(mult^eta)) += stabilizer_sign(eta);
     }
     return C_A;
 }
 
-// Returns the graph characteristic function C_A of Adj in characteristic
+// Returns the graph characteristic function C_A of Adj in characteristic. See characteristic() for its definition
 void simple_graph::characteristic(Eigen::Tensor<int, 3> &characteristic) const {
     characteristic.resize(n_vertices + 1, n_vertices + 1, n_vertices + 1);
     characteristic.setZero();
@@ -251,8 +255,23 @@ void simple_graph::characteristic(Eigen::Tensor<int, 3> &characteristic) const {
     unsigned int mult = 0;
     for (unsigned int eta = 0; eta < powerset_size; eta++) {
         mult = adj.lmult(eta);
-        characteristic(std::popcount(eta), std::popcount(mult), std::popcount(mult^eta)) += 1;
+        characteristic(std::popcount(mult), std::popcount(eta), std::popcount(mult^eta)) += stabilizer_sign(eta);
     }
+}
+
+// Returns the sign s of the stabilizer prod_{j in eta} K_j = s P of the graph state, where K_j = X_j prod_k Z_k^A_jk and P is a tensor product of X, Y, Z. The number of qubits where P = Y is always even
+int simple_graph::stabilizer_sign(unsigned int const &eta) const {
+    unsigned int degree_sum = 0; // Twice the number of edges between vertices in eta
+    unsigned int y_count = 0; // Number of vertices in eta with an odd number of neighbors in eta
+    for (unsigned int j = 0; j < n_vertices; j++) {
+        if (get_bit(eta, j)) {
+            const unsigned int degree = std::popcount(adj[j] & eta);
+            degree_sum += degree;
+            y_count += degree & 1;
+        }
+    }
+    // Each edge contributes a -1 when ordering every Z to the left of X, and ZX = iY for each Y
+    return (((degree_sum + y_count) / 2) & 1) ? -1 : 1;
 }
 
 // Returns reference to the adjacency matrix of this as a GF2N_matrix

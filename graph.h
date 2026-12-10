@@ -50,10 +50,12 @@ public:
     simple_graph& parse_graph_from_line(std::string const &line);
     // Clears the graph, then parses the graph_num graph (as numerated in the graph list) with n_vertices unlabeled nodes from the edge list. Assumes the graph library file is named as n_qubits.txt
     simple_graph& parse_graph_from_edge_list(const unsigned int &graph_num);
-    // Returns the graph characteristic function C_A of Adj
+    // Returns the graph characteristic function C_A of Adj, where C_A(p, q, r) is the sum of stabilizer_sign over all stabilizers with Z weight p, X weight q and r = h(gamma + eta)
     Eigen::Tensor<int, 3> characteristic() const;
     // Computes the graph characteristic function C_A of Adj in characteristic, to avoid allocations
     void characteristic(Eigen::Tensor<int, 3> &characteristic) const;
+    // Returns the sign s of the stabilizer prod_{j in eta} K_j = s P of the graph state, where K_j = X_j prod_k Z_k^A_jk and P is a tensor product of X, Y, Z. The number of qubits where P = Y is always even
+    int stabilizer_sign(unsigned int const &eta) const;
     // Returns reference to the adjacency matrix of this as a GF2N_matrix
     GF2N_matrix& get_adj();
     // Returns const reference to the adjacency matrix of this as a GF2N_matrix

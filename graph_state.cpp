@@ -52,6 +52,19 @@ Eigen::Tensor<double, 3> const& graph_state::get_symQ() {
     return symQ;
 }
 
+// Returns the graph state expanded in the operational basis
+Eigen::VectorXcd graph_state::get_operational_state() const {
+    Eigen::VectorXcd state(state_size);
+    const double norm = 1.0 / std::sqrt(state_size);
+    for (unsigned int eta = 0; eta < state_size; eta++) {
+        unsigned int degree_sum = 0; // Twice the number of edges between vertices in eta
+        for (unsigned int j = 0; j < n_qubits; j++) {
+            degree_sum += get_bit(eta, j) * std::popcount(graph.get_adj()[j] & eta);
+        }
+        state(eta) = norm * sign(degree_sum / 2);
+    }
+    return state;
+}
 
 // Returns a const reference to Qfunc. Computes Qfunc if not valid
 Eigen::MatrixXd const& graph_state::get_Qfunc() {
@@ -137,7 +150,7 @@ inline void graph_state::compute_characteristic() {
 void graph_state::compute_kravchuk_symQ() {
     validate_characteristic();
     kravchuk_symQ.set_zero();
-    static std::vector<kravchuk_exp> gmnk = get_all_gmnk(n_qubits);
+    std::vector<kravchuk_exp> const& gmnk = cached_all_gmnk(n_qubits);
     std::vector<double> const& sqrt3_buffer = cached_power_buffer(1.0 / SQRT3, n_qubits);
     double norm = 1.0 / (1 << n_qubits);
     // p is the last index so that it runs faster, for cache efficiency
@@ -160,6 +173,11 @@ void graph_state::compute_Qfunc() {
     Qfunc.setZero();
     std::vector<double> const& sqrt3_buffer = cached_power_buffer(1.0 / SQRT3, n_qubits);
 
+    std::vector<double> stabilizer_signs(state_size);
+    for (unsigned int eta = 0; eta < state_size; eta++) {
+        stabilizer_signs[eta] = graph.stabilizer_sign(eta);
+    }
+
     auto start = std::chrono::high_resolution_clock::now();
     #pragma omp parallel
     {
@@ -171,7 +189,7 @@ void graph_state::compute_Qfunc() {
                 coeff = 0;
                 for (unsigned int eta = 0; eta < state_size; eta++) {
                     mult = this->graph * eta;
-                    coeff += sign(std::popcount(beta & mult), std::popcount(alpha & eta)) * sqrt3_buffer[(std::popcount(mult) + std::popcount(eta) + std::popcount(mult ^ eta)) / 2];
+                    coeff += stabilizer_signs[eta] * sign(std::popcount(beta & mult), std::popcount(alpha & eta)) * sqrt3_buffer[(std::popcount(mult) + std::popcount(eta) + std::popcount(mult ^ eta)) / 2];
                 }
                 Qfunc(alpha,beta) = coeff / state_size;
             }
