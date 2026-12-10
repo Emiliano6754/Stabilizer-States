@@ -190,16 +190,16 @@ int main() {
     const unsigned int m = 1;
     const unsigned int n_qubits = 4;
     constexpr unsigned int qubit_num = 4;
-    unsigned int* const self_dual_basis = static_cast<unsigned int*>( _malloca(n_qubits * sizeof(unsigned int)) );
-    unsigned int* const generator_basis = static_cast<unsigned int*>( _malloca(n_qubits * sizeof(unsigned int)) );
+    unsigned int* const self_dual_basis = static_cast<unsigned int*>( __builtin_alloca(n_qubits * sizeof(unsigned int)) );
+    unsigned int* const generator_basis = static_cast<unsigned int*>( __builtin_alloca(n_qubits * sizeof(unsigned int)) );
     initialize_self_dual_basis(self_dual_basis, generator_basis, n_qubits);
     for (unsigned int j = 0; j < n_qubits; j++) {
         std::cout << "theta_" << j << " = " << std::bitset<qubit_num>(self_dual_basis[j]) << std::endl;
         std::cout << "sigma_" << j << " = " << std::bitset<qubit_num>(generator_basis[j]) << std::endl;
     }
 
-    unsigned int* const mu = static_cast<unsigned int*>( _malloca(n_qubits * sizeof(unsigned int)) );
-    unsigned int* const nu = static_cast<unsigned int*>( _malloca(n_qubits * sizeof(unsigned int)) );
+    unsigned int* const mu = static_cast<unsigned int*>( __builtin_alloca(n_qubits * sizeof(unsigned int)) );
+    unsigned int* const nu = static_cast<unsigned int*>( __builtin_alloca(n_qubits * sizeof(unsigned int)) );
     calc_line_gens(mu, nu, m, self_dual_basis, generator_basis, n_qubits);
     for (unsigned int j = 0; j < n_qubits; j++) {
         std::cout << "mu_" << j << " = " << std::bitset<qubit_num>(mu[j]) << std::endl;
