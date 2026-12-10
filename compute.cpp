@@ -11,6 +11,12 @@
 #include<Eigen/Dense>
 #include<unsupported/Eigen/CXX11/Tensor>
 #include<sstream>
+#include<iomanip> // std::setprecision
+#include<string>
+#include<csignal> // Graceful exit
+#include<cstdint>
+#include<cstdio> // std::sscanf
+#include<cmath>
 #include<memory>
 #include<omp.h>
 #include<displaced_Qfunc.h>
@@ -238,8 +244,200 @@ void max_clifford_disconnected_graphs_distances() {
     }
 }
 
+// Set when the user asks to stop with Ctrl+C. Only checked between graphs, so that the saved progress is always made of whole graphs
+static volatile std::sig_atomic_t stop_requested = 0;
+
+// Asks for a graceful stop. A second Ctrl+C closes the program immediately
+static void request_stop(int signal_number) {
+    stop_requested = 1;
+    std::signal(signal_number, SIG_DFL);
+}
+
+// Computes the total angular momentum S^2 and the squared Hellinger distances to R and to G for all displacements Z^mu of a graph state. This covers all Z^mu X^nu, since X^nu acts on a graph state as Z^(A nu) up to a sign, with A its adjacency matrix. Then, each Z^mu stands for 2^n_qubits equivalent displacements
+void displaced_graph_distances_S2(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const simple_graph &graph, const Eigen::Tensor<double, 3> &Rmnk, std::vector<double> &S2, std::vector<double> &R_distance, std::vector<double> &G_distance) {
+    S2.resize(qubitstate_size);
+    R_distance.resize(qubitstate_size);
+    G_distance.resize(qubitstate_size);
+    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, graph_state(graph).get_operational_state());
+
+    #pragma omp parallel
+    {
+        Eigen::Tensor<double, 3> sym_Qfunc(n_qubits + 1, n_qubits + 1, n_qubits + 1);
+        Eigen::Tensor<double, 3> Gfunc(n_qubits + 1, n_qubits + 1, n_qubits + 1);
+        double Sx, Sy, Sz, Sx2, Sy2, Sz2, SySz, SzSx, SxSy;
+
+        #pragma omp for
+        for (unsigned int mu = 0; mu < qubitstate_size; mu++) {
+            get_displaced_symQ(n_qubits, qubitstate_size, Qfunc, mu, 0, sym_Qfunc);
+            cartesian_ang_operator_averages(n_qubits, qubitstate_size, sym_Qfunc, Sx, Sy, Sz, Sx2, Sy2, Sz2, SySz, SzSx, SxSy);
+            S2[mu] = Sx2 + Sy2 + Sz2;
+            get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc, Gfunc);
+            R_distance[mu] = hellinger_distance2(sym_Qfunc, Rmnk);
+            G_distance[mu] = hellinger_distance2(sym_Qfunc, Gfunc);
+        }
+    }
+}
+
+// Returns a header that identifies the list of graphs in list_path by its number of graphs (also returned in n_graphs) and a hash of its contents, followed by the names of the columns. Used to avoid continuing with the results of a different list. Returns an empty string if the list can't be read
+static std::string graph_distances_header(const std::filesystem::path &list_path, unsigned int &n_graphs) {
+    std::ifstream list_file(list_path);
+    n_graphs = 0;
+    if (!list_file.is_open()) {
+        return "";
+    }
+    std::uint64_t hash = 14695981039346656037ull; // FNV-1a
+    std::string line;
+    while (std::getline(list_file, line)) {
+        n_graphs++;
+        for (const char &c : line + '\n') {
+            if (c != '\r') {
+                hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+            }
+        }
+    }
+    std::ostringstream header;
+    header << "# graph list: " << n_graphs << " graphs, hash " << std::hex << hash << "\n# graph, mu, avg_cut_rank, S2, H2_R, H2_G\n";
+    return header.str();
+}
+
+// Returns the number of graphs at the start of the file that were saved completely, and the size in bytes of that part of the file (including the header) in valid_size. Returns -1 if the file does not start with header
+static int count_saved_graphs(const std::filesystem::path &save_path, const std::string &header, const unsigned int &qubitstate_size, std::uintmax_t &valid_size) {
+    std::ifstream file(save_path, std::ifstream::in|std::ifstream::binary);
+    std::string file_header(header.size(), '\0');
+    if (!file.read(file_header.data(), header.size()) || file_header != header) {
+        return -1;
+    }
+    std::uintmax_t position = header.size();
+    valid_size = position;
+    unsigned int n_graphs = 0, next_mu = 0, graph_num, mu;
+    std::string line;
+    // A line without a line break at the end was interrupted while it was being written
+    while (std::getline(file, line) && !file.eof()) {
+        if (std::sscanf(line.c_str(), "%u, %u,", &graph_num, &mu) != 2 || graph_num != n_graphs + 1 || mu != next_mu) {
+            break;
+        }
+        position += line.size() + 1;
+        next_mu++;
+        if (next_mu == qubitstate_size) {
+            next_mu = 0;
+            n_graphs++;
+            valid_size = position;
+        }
+    }
+    return n_graphs;
+}
+
+// Runs displaced_graph_distances_S2 for all graphs with a prompted number of qubits and saves the results in data/displaced_S2/graphs/, with a row (graph number, mu, average cut-rank, S^2, H^2_R, H^2_G) for each displacement Z^mu.
+// It can be stopped at any moment with Ctrl+C, which finishes the current graph before exiting. If there are previous results, it continues from the last saved graph unless told to start from scratch
+void compute_graph_distances_S2() {
+    unsigned int const n_qubits = ask_unsigned_int("Enter the number of qubits");
+    unsigned int const qubitstate_size = 1 << n_qubits;
+    bool const connected = ask_bool("Restrict to connected graphs?");
+    unsigned int const max_graphs = ask_unsigned_int("Enter the maximum number of graphs to compute in this run, or 0 to compute all the remaining ones");
+
+    const std::filesystem::path data_folder = std::filesystem::current_path() / "data";
+    const std::string graph_type = connected ? "connected" : "general";
+    const std::filesystem::path list_path = data_folder / "graphs" / graph_type / (std::to_string(n_qubits) + ".txt");
+    const std::filesystem::path save_path = data_folder / "displaced_S2" / "graphs" / (graph_type + "_q" + std::to_string(n_qubits) + ".txt");
+    unsigned int n_graphs = 0;
+    const std::string header = graph_distances_header(list_path, n_graphs);
+    if (n_graphs == 0) {
+        std::cout << "Could not read any graphs from " << list_path << std::endl;
+        return;
+    }
+
+    unsigned int saved_graphs = 0;
+    bool from_scratch = true;
+    std::filesystem::create_directories(save_path.parent_path());
+    if (std::filesystem::exists(save_path)) {
+        std::uintmax_t valid_size = 0;
+        const int count = count_saved_graphs(save_path, header, qubitstate_size, valid_size);
+        if (count < 0) {
+            std::cout << save_path << " was computed with a different list of graphs, or is not a results file, so it can't be continued" << std::endl;
+        } else {
+            std::cout << "Found results for " << count << " of " << n_graphs << " graphs in " << save_path << std::endl;
+        }
+        from_scratch = ask_bool("Delete them and compute everything from scratch?");
+        if (!from_scratch) {
+            if (count < 0) {
+                std::cout << "Nothing was computed. Move or delete the file to continue" << std::endl;
+                return;
+            }
+            saved_graphs = count;
+            // Remove the last graph if it was not completely saved
+            if (std::filesystem::file_size(save_path) != valid_size) {
+                std::cout << "Discarding incomplete results after graph " << saved_graphs << std::endl;
+                std::filesystem::resize_file(save_path, valid_size);
+            }
+        }
+    }
+    if (saved_graphs == n_graphs) {
+        std::cout << "All graphs were already computed" << std::endl;
+        return;
+    }
+
+    // Binary mode, so that the sizes in count_saved_graphs are right in Windows
+    std::ofstream save_file(save_path, std::ofstream::binary | (from_scratch ? std::ofstream::trunc : std::ofstream::app));
+    if (from_scratch) {
+        save_file << header << std::flush;
+    }
+    if (!save_file) {
+        std::cout << "Could not write to " << save_path << std::endl;
+        return;
+    }
+
+    const unsigned int last_graph = (max_graphs == 0) ? n_graphs : saved_graphs + std::min(n_graphs - saved_graphs, max_graphs);
+    std::cout << "Computing graphs " << saved_graphs + 1 << " to " << last_graph << ". Press Ctrl+C to stop and save the progress" << std::endl;
+    stop_requested = 0;
+    const auto previous_sigint = std::signal(SIGINT, request_stop);
+    const auto previous_sigterm = std::signal(SIGTERM, request_stop);
+
+    const Eigen::Tensor<double, 3> Rmnk = get_Rmnk(n_qubits);
+    std::vector<double> S2, R_distance, G_distance;
+    const unsigned int first_graph = saved_graphs + 1;
+    const auto start = std::chrono::steady_clock::now();
+    auto last_print = start;
+    bool write_error = false;
+    for_all_graphs(n_qubits, connected, [&](simple_graph const &graph, unsigned int const &graph_num) {
+        if (stop_requested || write_error || graph_num < first_graph || graph_num > last_graph) {
+            return;
+        }
+        displaced_graph_distances_S2(n_qubits, qubitstate_size, graph, Rmnk, S2, R_distance, G_distance);
+        const double avg_rank = std::get<2>(graph.cut_ranks());
+
+        // Write the whole graph at once, to minimize the chances of incomplete results if the program is closed abruptly
+        std::ostringstream rows;
+        rows << std::setprecision(10);
+        for (unsigned int mu = 0; mu < qubitstate_size; mu++) {
+            rows << graph_num << ", " << mu << ", " << avg_rank << ", " << S2[mu] << ", " << R_distance[mu] << ", " << G_distance[mu] << "\n";
+        }
+        save_file << rows.str() << std::flush;
+        if (!save_file) {
+            write_error = true;
+            return;
+        }
+        saved_graphs = graph_num;
+
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_print > std::chrono::seconds(5)) {
+            const double seconds_per_graph = std::chrono::duration<double>(now - start).count() / (graph_num - first_graph + 1);
+            std::cout << "Graph " << graph_num << " of " << last_graph << ", about " << std::ceil(seconds_per_graph * (last_graph - graph_num)) << "s left" << std::endl;
+            last_print = now;
+        }
+    });
+    std::signal(SIGINT, previous_sigint);
+    std::signal(SIGTERM, previous_sigterm);
+
+    if (write_error) {
+        std::cout << "Could not write the results of graph " << saved_graphs + 1 << " to " << save_path << ", stopping" << std::endl;
+    } else if (stop_requested) {
+        std::cout << "Stopped by the user" << std::endl;
+    }
+    std::cout << "Saved " << saved_graphs << " of " << n_graphs << " graphs in " << save_path << ". Computing took " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << "s" << std::endl;
+}
+
 int main() {
-    max_clifford_disconnected_graphs_distances();
+    compute_graph_distances_S2();
 
     return 0;
 }
