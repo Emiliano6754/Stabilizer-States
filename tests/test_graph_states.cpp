@@ -62,6 +62,9 @@ static void check_graph(const unsigned int &N, const simple_graph &graph, const 
     check(name + " Q", (state.get_Qfunc() - pure_Qfunc_from_operational(N, size, psi)).cwiseAbs().maxCoeff(), 1e-12);
     const Eigen::Tensor<double, 0> diff_Q = (state.get_symQ() - get_symQ(N, size, psi)).abs().maximum();
     check(name + " symQ", diff_Q(0), 1e-8);
+    const auto expanded = state.get_kravchuk_symQ().as_binom_tensor();
+    const Eigen::Tensor<double, 0> diff_exp = (expanded - state.get_symQ()).abs().maximum();
+    check(name + " Kravchuk symQ", diff_exp(0), 1e-8);
 }
 
 int main() {

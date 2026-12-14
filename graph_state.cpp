@@ -150,20 +150,19 @@ inline void graph_state::compute_characteristic() {
 void graph_state::compute_kravchuk_symQ() {
     validate_characteristic();
     kravchuk_symQ.set_zero();
-    std::vector<kravchuk_exp> const& gmnk = cached_all_gmnk(n_qubits);
-    std::vector<double> const& sqrt3_buffer = cached_power_buffer(1.0 / SQRT3, n_qubits);
-    double norm = 1.0 / (1 << n_qubits);
-    // p is the last index so that it runs faster, for cache efficiency
-    sym_space_loop(n_qubits, [&](int const &r, int const &q, int const &p) {
-        kravchuk_symQ.sum_mult(gmnk[p + (q + r * (n_qubits + 1)) * (n_qubits + 1)], norm * sqrt3_buffer[(p+q+r)/2] * characteristic(p, q, r));
+    const double norm = std::ldexp(1.,-int(n_qubits));
+    sym_space_loop(n_qubits, [&](int p,int q,int r) {
+        if (characteristic(p,q,r)==0) return;
+        double weight=norm*std::pow(1/std::sqrt(3.),(p+q+r)/2)*characteristic(p,q,r);
+        kravchuk_symQ.sum_mult(get_kravchuk_gmnk(n_qubits,p,q,r),weight);
     });
     valid_kravchuk_symQ = true;
 }
 
-// Computes the symQ, setting valid_symQ to true. Automatically removes negative values that come from numeric error with the kravchuk expansion
+// Computes the symQ, setting valid_symQ to true. Clamps negative roundoff after the orbit transform
 void graph_state::compute_symQ() {
-    validate_kravchuk_symQ();
-    symQ = kravchuk_symQ.as_binom_tensor().unaryExpr(negatives_to_zero);
+    validate_characteristic();
+    symQ = characteristic_symQ(n_qubits,state_size,characteristic).unaryExpr(negatives_to_zero);
     valid_symQ = true;
 }
 
